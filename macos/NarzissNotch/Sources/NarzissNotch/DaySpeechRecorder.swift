@@ -1,6 +1,7 @@
 import AVFoundation
 import Combine
 import Speech
+import NotchCore
 
 @MainActor
 final class DaySpeechRecorder: ObservableObject {
@@ -44,10 +45,12 @@ final class DaySpeechRecorder: ObservableObject {
         let token = generation
         utterance = UUID(); let segment = utterance
         let prefix = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+        var accumulated = DictationTranscript()
         return { [weak self] update in
             guard let self, self.generation == token, self.utterance == segment else { return }
             if let text = update.text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
-                self.transcript = prefix.isEmpty ? text : prefix + "\n" + text
+                accumulated.receive(text, audioStart: update.audioStart, audioEnd: update.audioEnd)
+                self.transcript = prefix.isEmpty ? accumulated.text : prefix + "\n" + accumulated.text
             }
             // A system utterance is smaller than the user's recording session.
             // Keep the microphone alive and collect the next sentence until Stop.

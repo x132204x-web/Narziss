@@ -89,6 +89,55 @@ final class DayTaskStoreTests: XCTestCase {
 
 @MainActor
 final class DaySpeechRecorderTests: XCTestCase {
+    func testNewSentencePartialCannotEraseEarlierUnfinalizedSentences() async {
+        let capture = FakeDaySpeechCapture()
+        let recorder = DaySpeechRecorder(authorize: { true }, makeCapture: { capture })
+        await recorder.start(language: "en-US")
+        capture.emit(text: "Finish the report.")
+        capture.emit(text: "Call")
+        XCTAssertTrue(recorder.transcript.contains("Finish the report."), "A partial for a later sentence must retain the earlier sentence")
+        capture.emit(text: "Call Alex.")
+        XCTAssertEqual(recorder.transcript, "Finish the report.\nCall Alex.")
+        capture.onFinish = { capture.emit(text: "Call Alex.", final: true) }
+        let savedPlan = await recorder.finish()
+        XCTAssertEqual(savedPlan, "Finish the report.\nCall Alex.")
+    }
+    func testRollingSpeechSurvivesStopExtractionSaveAndRelaunch() async throws {
+        let capture = FakeDaySpeechCapture()
+        let recorder = DaySpeechRecorder(authorize: { true }, makeCapture: { capture })
+        await recorder.start(language: "en-US")
+        for phrase in ["Finish the report.", "Call", "Call Alex.", "Buy", "Buy bread and milk."] { capture.emit(text: phrase) }
+        capture.onFinish = { capture.emit(text: "Finish the report. Call Alex. Buy bread and milk.", final: true) }
+        let plan = await recorder.finish()
+        let titles = TaskSuggestions.basicExtraction(plan)
+        XCTAssertEqual(titles, ["Finish the report", "Call Alex", "Buy bread and milk"])
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("tasks.json")
+        let store = DayTaskStore(url: url)
+        var events: [String] = []
+        XCTAssertTrue(store.add(titles, on: Date(), calendarID: "fixture", sync: { task in
+            events.append(task.title); return task.id.uuidString
+        }))
+        XCTAssertEqual(events, titles)
+        XCTAssertEqual(DayTaskStore(url: url).items.map(\.title), titles)
+    }
+    func testRecordMoreRetainsTypedAndPreviouslySpokenWords() async {
+        let capture = FakeDaySpeechCapture()
+        let recorder = DaySpeechRecorder(authorize: { true }, makeCapture: { capture })
+        recorder.transcript = "Email Sam."
+        await recorder.start(language: "en-US")
+        capture.emit(text: "Call Alex.")
+        capture.onFinish = { capture.emit(text: "Call Alex.", final: true) }
+        _ = await recorder.finish()
+        let oldCallback = capture.receive
+        await recorder.start(language: "en-US")
+        oldCallback?(DaySpeechUpdate(text: "Old result", isFinal: true))
+        capture.emit(text: "Buy milk.")
+        capture.emit(text: "Finish the report.")
+        XCTAssertEqual(recorder.transcript, "Email Sam.\nCall Alex.\nBuy milk.\nFinish the report.")
+        recorder.cancel()
+    }
     func testSentenceFinalsKeepRecordingAndAccumulateUntilExplicitStop() async {
         let capture = FakeDaySpeechCapture()
         let recorder = DaySpeechRecorder(authorize: { true }, makeCapture: { capture })

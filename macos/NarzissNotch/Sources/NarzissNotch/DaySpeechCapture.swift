@@ -5,6 +5,8 @@ struct DaySpeechUpdate {
     var text: String?
     var isFinal = false
     var error: Error?
+    var audioStart: TimeInterval?
+    var audioEnd: TimeInterval?
 }
 
 /// One microphone capture can feed several system recognition requests.
@@ -64,7 +66,11 @@ final class SystemDaySpeechCapture: DaySpeechCapture {
         request.requiresOnDeviceRecognition = recognizer.supportsOnDeviceRecognition
         self.request = request
         recognition = recognizer.recognitionTask(with: request) { result, failure in
-            let update = DaySpeechUpdate(text: result?.bestTranscription.formattedString, isFinal: result?.isFinal == true, error: failure)
+            let segments = result?.bestTranscription.segments.filter { $0.duration > 0 } ?? []
+            let update = DaySpeechUpdate(text: result?.bestTranscription.formattedString,
+                                        isFinal: result?.isFinal == true, error: failure,
+                                        audioStart: segments.first?.timestamp,
+                                        audioEnd: segments.last.map { $0.timestamp + $0.duration })
             Task { @MainActor in receive(update) }
         }
         audio.replace(with: request)
