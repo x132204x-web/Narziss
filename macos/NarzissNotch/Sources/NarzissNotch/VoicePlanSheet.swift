@@ -8,6 +8,7 @@ struct VoicePlanSheet: View {
     let isPreview: Bool
     let onSaved: (Date) -> Void
     @StateObject private var speech = DaySpeechRecorder()
+    @StateObject private var live = LiveTaskSuggestions()
     @Environment(\.dismiss) private var dismiss
     @AppStorage("voicePlan.language") private var language = "en-US"
     @State private var day = Date()
@@ -42,7 +43,10 @@ struct VoicePlanSheet: View {
                     }
                     Text(reviewing ? "Edit anything before saving. One task per line." : "Say your whole plan. Pause whenever you need.")
                         .notchFont(size: 12).foregroundStyle(.secondary)
-                    if reviewing { reviewEditor } else { planEditor }
+                    if reviewing { reviewEditor } else {
+                        planEditor
+                        if !live.titles.isEmpty { livePreview }
+                    }
                     if let message = speech.error ?? error ?? tasks.error {
                         Text(message).notchFont(size: 11).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
                     }
@@ -64,10 +68,13 @@ struct VoicePlanSheet: View {
                 primaryAction
             }.padding(18)
         }
-        .frame(width: 480, height: 440).preferredColorScheme(.dark)
+        .frame(width: 480, height: !reviewing && !live.titles.isEmpty ? 520 : 440).preferredColorScheme(.dark)
         .task { chooseCalendar() }
         .onChange(of: calendar.authorization) { _, _ in chooseCalendar() }
-        .onDisappear { operation?.cancel(); speech.cancel() }
+        .onReceive(speech.$transcript) { text in
+            if !reviewing && !extracting { live.update(text) }
+        }
+        .onDisappear { operation?.cancel(); live.stop(); speech.cancel() }
     }
 
     private var planEditor: some View {
@@ -90,8 +97,27 @@ struct VoicePlanSheet: View {
                         .notchFont(size: 13).foregroundStyle(.tertiary)
                         .padding(.horizontal, 5).padding(.top, 7).allowsHitTesting(false)
                 }
-            }.frame(height: 150).padding(8).background(Ink.surface, in: RoundedRectangle(cornerRadius: 10))
+            }.frame(height: live.titles.isEmpty ? 150 : 100).padding(8).background(Ink.surface, in: RoundedRectangle(cornerRadius: 10))
         }
+    }
+    private var livePreview: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("\(live.titles.count) \(live.titles.count == 1 ? "task" : "tasks") so far").notchFont(size: 12, weight: .medium)
+                Spacer()
+                if live.isUpdating { ProgressView().controlSize(.mini).accessibilityLabel("Updating task suggestions") }
+            }
+            ForEach(Array(live.titles.suffix(3).enumerated()), id: \.offset) { _, title in
+                HStack(alignment: .top, spacing: 8) {
+                    Text("•").foregroundStyle(Ink.accent)
+                    Text(title).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                }.notchFont(size: 12)
+            }
+            if live.titles.count > 3 {
+                Text("+\(live.titles.count - 3) earlier · Review all when finished")
+                    .notchFont(size: 10).foregroundStyle(.secondary)
+            }
+        }.accessibilityElement(children: .contain).accessibilityLabel("Live task suggestions")
     }
     private var reviewEditor: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -138,7 +164,7 @@ struct VoicePlanSheet: View {
                     }
                 }
             }
-            if let note { Text(note).fixedSize(horizontal: false, vertical: true) }
+            if let message = note ?? live.note { Text(message).fixedSize(horizontal: false, vertical: true) }
             Text(isPreview ? "Sample tasks stay in temporary storage. Calendar export is disabled." : "Speech is handled by macOS; some languages use Apple’s servers. Only saved task titles are kept by Notch.")
                 .fixedSize(horizontal: false, vertical: true)
         }.notchFont(size: 11)
@@ -153,7 +179,7 @@ struct VoicePlanSheet: View {
         }
     }
     private func extract() {
-        operation?.cancel(); extracting = true; error = nil
+        operation?.cancel(); live.stop(); extracting = true; error = nil
         operation = Task {
             if speech.isRecording { _ = await speech.finish() }
             let text = speech.transcript.trimmingCharacters(in: .whitespacesAndNewlines)
