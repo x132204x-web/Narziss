@@ -7,6 +7,10 @@ final class TaskSuggestionsTests: XCTestCase {
         XCTAssertEqual(TaskSuggestions.basicExtraction("Today I need to finish the report, call Alex, and buy bread and milk. I already completed laundry."),
                        ["finish the report", "call Alex", "buy bread and milk"])
     }
+    func testNaturalSpokenIntentIsNotLostWhenAnActionIsOutsideTheVerbList() {
+        XCTAssertEqual(TaskSuggestions.basicExtraction("With my team, I need to decide the project schedule with my team. I also need to troubleshoot the printer. Then I want to call Alex."),
+                       ["decide the project schedule with my team", "troubleshoot the printer", "call Alex"])
+    }
     func testChineseTasksAndAlreadyCompletedActions() {
         XCTAssertEqual(TaskSuggestions.basicExtraction("今天我要完成报告，然后买牛奶。我已经提交申请。"), ["完成报告", "买牛奶"])
         XCTAssertEqual(TaskSuggestions.basicExtraction("The weather is nice. I already finished laundry. I don't need to pay that bill."), [])
@@ -85,6 +89,54 @@ final class DayTaskStoreTests: XCTestCase {
 
 @MainActor
 final class DaySpeechRecorderTests: XCTestCase {
+    func testSentenceFinalsKeepRecordingAndAccumulateUntilExplicitStop() async {
+        let capture = FakeDaySpeechCapture()
+        let recorder = DaySpeechRecorder(authorize: { true }, makeCapture: { capture })
+        await recorder.start(language: "en-US")
+        capture.emit(text: "Finish the report.", final: true)
+        XCTAssertTrue(recorder.isRecording, "A sentence ending must not stop the user's recording")
+        XCTAssertEqual(capture.nextCount, 1)
+        capture.emit(text: "Call Alex.", final: true)
+        XCTAssertTrue(recorder.isRecording)
+        XCTAssertEqual(recorder.transcript, "Finish the report.\nCall Alex.")
+        XCTAssertEqual(capture.cancelCount, 0, "Keep the microphone session alive between sentences")
+        capture.onFinish = { capture.emit(text: "Buy bread and milk.", final: true) }
+        let text = await recorder.finish()
+        XCTAssertEqual(text, "Finish the report.\nCall Alex.\nBuy bread and milk.")
+        XCTAssertFalse(recorder.isRecording)
+        XCTAssertFalse(recorder.isBusy)
+        XCTAssertEqual(capture.nextCount, 2, "Explicit Stop must not restart recognition")
+    }
+    func testSilenceAndPartialRevisionsKeepOneContinuousTranscript() async {
+        let capture = FakeDaySpeechCapture()
+        let recorder = DaySpeechRecorder(authorize: { true }, makeCapture: { capture })
+        await recorder.start(language: "en-US")
+        capture.emit(error: NSError(domain: "kAFAssistantErrorDomain", code: 1110))
+        XCTAssertTrue(recorder.isRecording)
+        XCTAssertNil(recorder.error)
+        let oldCallback = capture.receive
+        capture.emit(text: "Call")
+        capture.emit(text: "Call Alex.", final: true)
+        oldCallback?(DaySpeechUpdate(text: "Stale callback", isFinal: true))
+        capture.emit(text: "Buy")
+        capture.emit(text: "Buy milk.")
+        XCTAssertEqual(recorder.transcript, "Call Alex.\nBuy milk.")
+        recorder.cancel()
+        capture.emit(text: "Late result", final: true)
+        XCTAssertEqual(recorder.transcript, "Call Alex.\nBuy milk.")
+        XCTAssertFalse(recorder.isRecording)
+    }
+    func testRealRecognitionFailurePreservesThePlanAndStopsCapture() async {
+        let capture = FakeDaySpeechCapture()
+        let recorder = DaySpeechRecorder(authorize: { true }, makeCapture: { capture })
+        await recorder.start(language: "en-US")
+        capture.emit(text: "Finish the report.")
+        capture.emit(error: NSError(domain: "kAFAssistantErrorDomain", code: 1700))
+        XCTAssertFalse(recorder.isRecording)
+        XCTAssertNotNil(recorder.error)
+        XCTAssertEqual(recorder.transcript, "Finish the report.")
+        XCTAssertEqual(capture.cancelCount, 1)
+    }
     func testDeniedPermissionsLeaveRecordingOffAndAllowTyping() async {
         let recorder = DaySpeechRecorder(authorize: { false })
         recorder.transcript = "Typed plan"
@@ -108,5 +160,20 @@ final class DaySpeechRecorderTests: XCTestCase {
         XCTAssertFalse(recorder.isRecording)
         XCTAssertFalse(recorder.isBusy)
         XCTAssertNil(recorder.error)
+    }
+}
+
+@MainActor
+private final class FakeDaySpeechCapture: DaySpeechCapture {
+    var receive: ((DaySpeechUpdate) -> Void)?
+    var nextCount = 0
+    var cancelCount = 0
+    var onFinish: (() -> Void)?
+    func start(language: String, receive: @escaping (DaySpeechUpdate) -> Void) throws { self.receive = receive }
+    func nextUtterance(receive: @escaping (DaySpeechUpdate) -> Void) throws { nextCount += 1; self.receive = receive }
+    func finish() { onFinish?() }
+    func cancel() { cancelCount += 1 }
+    func emit(text: String? = nil, final: Bool = false, error: Error? = nil) {
+        receive?(DaySpeechUpdate(text: text, isFinal: final, error: error))
     }
 }
