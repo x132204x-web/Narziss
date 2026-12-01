@@ -13,6 +13,7 @@ struct NotchView: View {
     @ObservedObject var state: NotchState
     @ObservedObject var clipboard: ClipboardStore
     @ObservedObject var calendar: CalendarStore
+    @ObservedObject var dayTasks: DayTaskStore
     @ObservedObject var music: MusicStore
     @ObservedObject var timer: CountdownStore
     @ObservedObject var appearance: NotchAppearance
@@ -47,7 +48,7 @@ struct NotchView: View {
                 Group {
                     switch state.tab {
                     case .clock: ClockPane(timer: timer, alarm: alarm)
-                    case .calendar: CalendarPane(store: calendar)
+                    case .calendar: CalendarPane(store: calendar, tasks: dayTasks, isPreview: clipboard.isPreview, onModal: { state.interacting = $0 })
                     case .clipboard: ClipboardPane(store: clipboard, onModal: { state.interacting = $0 })
                     case .music: MusicPane(store: music)
                     case .ideas: IdeasPane(store: ideas, onModal: { state.interacting = $0 })
@@ -182,75 +183,111 @@ private struct ClockPane: View {
 
 private struct CalendarPane: View {
     @ObservedObject var store: CalendarStore
+    @ObservedObject var tasks: DayTaskStore
+    let isPreview: Bool
+    var onModal: (Bool) -> Void
+    @State private var planning = false
     private let cal = Calendar.current
+    private var daily: [DayTask] { tasks.tasks(on: store.selectedDate) }
+    private var otherEvents: [EKEvent] {
+        let linked = Set(daily.compactMap(\.eventID))
+        return store.events.filter { event in !linked.contains(event.calendarItemIdentifier) && !daily.contains { task in event.notes?.contains(task.eventMarker) == true } }
+    }
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            VStack(spacing: 8) {
-                HStack(spacing: 2) {
-                    Text(store.month, format: .dateTime.month(.wide).year()).notchFont(size: 13, weight: .semibold)
-                    Spacer(minLength: 0)
-                    iconButton("chevron.left", "Previous month") { store.moveMonth(-1) }
-                    iconButton("chevron.right", "Next month") { store.moveMonth(1) }
-                }
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 7), spacing: 2) {
-                    ForEach(0..<7, id: \.self) { index in
-                        Text(cal.veryShortStandaloneWeekdaySymbols[(cal.firstWeekday - 1 + index) % 7])
-                            .notchFont(size: 10, weight: .medium).foregroundStyle(Ink.muted).frame(height: 14)
-                    }
-                    ForEach(CalendarMonth.days(containing: store.month, calendar: cal), id: \.self) { day in
-                        let selected = cal.isDate(day, inSameDayAs: store.selectedDate)
-                        Button { store.select(day) } label: {
-                            Text("\(cal.component(.day, from: day))")
-                                .notchFont(size: 11, weight: cal.isDateInToday(day) ? .bold : .regular)
-                                .frame(maxWidth: .infinity).frame(height: 20)
-                                .foregroundStyle(selected ? .black : (cal.isDate(day, equalTo: store.month, toGranularity: .month) ? .white : Ink.muted.opacity(0.55)))
-                                .background(selected ? Ink.accent : .clear, in: Circle())
-                                .overlay(Circle().strokeBorder(cal.isDateInToday(day) && !selected ? Ink.accent : .clear))
-                        }
-                        .accessibilityLabel(day.formatted(date: .complete, time: .omitted))
-                        .accessibilityAddTraits(selected ? .isSelected : [])
-                    }
-                }
-                Button("Back to today") { store.today() }.notchFont(size: 11).foregroundStyle(Ink.accent)
-            }.frame(width: 174)
+            month
             Rectangle().fill(.white.opacity(0.12)).frame(width: 1)
             VStack(alignment: .leading, spacing: 10) {
                 Text(store.selectedDate, format: .dateTime.month(.abbreviated).day())
                     .notchFont(size: 16, weight: .medium)
-                if store.hasAccess {
-                    if store.events.isEmpty {
-                        Text("Room to breathe.").notchFont(size: 13, weight: .medium)
-                        Text("No events for this day.").notchFont(size: 12).foregroundStyle(Ink.muted)
-                    } else {
-                        ScrollView {
-                            VStack(alignment: .leading, spacing: 16) {
-                                ForEach(Array(store.events.enumerated()), id: \.offset) { _, event in
-                                    HStack(alignment: .top, spacing: 8) {
-                                        RoundedRectangle(cornerRadius: 2).fill(Color(cgColor: event.calendar.cgColor)).frame(width: 3)
-                                        VStack(alignment: .leading, spacing: 4) {
-                                            Text(event.title ?? "Untitled event").notchFont(size: 12, weight: .medium).lineLimit(2)
-                                            Text(event.isAllDay ? "All day" : event.startDate.formatted(date: .omitted, time: .shortened))
-                                                .notchFont(size: 11).foregroundStyle(Ink.muted)
-                                        }
-                                    }.fixedSize(horizontal: false, vertical: true)
-                                }
+                ActionButton(title: "Plan today", symbol: "mic.fill") { store.today(); planning = true }
+                    .help("Speak your tasks for today")
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Tasks · \(daily.filter { !$0.isDone }.count) to do").notchFont(size: 12, weight: .semibold)
+                        if daily.isEmpty {
+                            Text("Speak your plan or type it to make a checklist.").notchFont(size: 11).foregroundStyle(Ink.muted)
+                        }
+                        ForEach(daily) { item in
+                            HStack(alignment: .top, spacing: 6) {
+                                Button { tasks.toggleDone(item.id, sync: isPreview ? nil : { try store.syncTaskEvent($0) }) } label: {
+                                    Image(systemName: item.isDone ? "checkmark.circle.fill" : "circle")
+                                        .notchFont(size: 15).frame(width: 22, height: 24)
+                                }.foregroundStyle(item.isDone ? Ink.accent : Ink.muted)
+                                    .accessibilityLabel("\(item.isDone ? "Reopen" : "Complete") daily task: \(item.title)")
+                                Text(item.title).notchFont(size: 12).strikethrough(item.isDone)
+                                    .foregroundStyle(item.isDone ? Ink.muted : .white)
+                                    .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+                                if item.needsSync { Image(systemName: "arrow.triangle.2.circlepath").notchFont(size: 10).help("Apple Calendar sync pending") }
                             }
                         }
-                    }
-                } else {
-                    Image(systemName: "calendar.badge.clock").notchFont(size: 26).foregroundStyle(Ink.accent)
-                    Text(store.message ?? (store.isDenied ? "Allow calendar access in System Settings to see your events." : "Your schedule, a glance away."))
-                        .notchFont(size: 12).foregroundStyle(Ink.muted).fixedSize(horizontal: false, vertical: true)
-                    ActionButton(title: store.isDenied ? "Settings" : "Allow access", symbol: "calendar") {
-                        if store.isDenied { openPrivacy("Calendars") } else { store.connect() }
-                    }.disabled(store.isRequestingAccess)
+                        if tasks.pending(on: store.selectedDate) > 0, !isPreview {
+                            Button("Retry Calendar Sync") { tasks.synchronize(on: store.selectedDate, using: store.syncTaskEvent) }
+                                .notchFont(size: 11).foregroundStyle(Ink.accent)
+                        }
+                        if let error = tasks.error { Text(error).notchFont(size: 10).foregroundStyle(.orange) }
+                        Divider().overlay(.white.opacity(0.12))
+                        events
+                    }.frame(maxWidth: .infinity, alignment: .leading)
                 }
-                Spacer(minLength: 0)
                 Button("Open Calendar ↗") { NSWorkspace.shared.open(URL(string: "ical://")!) }
                     .notchFont(size: 11).foregroundStyle(Ink.muted)
             }.frame(maxWidth: .infinity, alignment: .leading)
         }
         .task { await store.activate() }
+        .sheet(isPresented: $planning) { VoicePlanSheet(calendar: store, tasks: tasks, isPreview: isPreview) { store.select($0) } }
+        .onChange(of: planning) { _, active in onModal(active) }
+        .onDisappear { onModal(false) }
+    }
+    private var month: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 2) {
+                Text(store.month, format: .dateTime.month(.wide).year()).notchFont(size: 13, weight: .semibold)
+                Spacer(minLength: 0)
+                iconButton("chevron.left", "Previous month") { store.moveMonth(-1) }
+                iconButton("chevron.right", "Next month") { store.moveMonth(1) }
+            }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 7), spacing: 2) {
+                ForEach(0..<7, id: \.self) { index in
+                    Text(cal.veryShortStandaloneWeekdaySymbols[(cal.firstWeekday - 1 + index) % 7])
+                        .notchFont(size: 10, weight: .medium).foregroundStyle(Ink.muted).frame(height: 14)
+                }
+                ForEach(CalendarMonth.days(containing: store.month, calendar: cal), id: \.self) { day in
+                    let selected = cal.isDate(day, inSameDayAs: store.selectedDate)
+                    Button { store.select(day) } label: {
+                        VStack(spacing: 1) {
+                            Text("\(cal.component(.day, from: day))").notchFont(size: 11, weight: cal.isDateInToday(day) ? .bold : .regular)
+                            Circle().fill(tasks.tasks(on: day).isEmpty ? .clear : (selected ? Color.black : Ink.accent)).frame(width: 3, height: 3)
+                        }
+                        .frame(maxWidth: .infinity).frame(height: 26)
+                        .foregroundStyle(selected ? .black : (cal.isDate(day, equalTo: store.month, toGranularity: .month) ? .white : Ink.muted.opacity(0.55)))
+                        .background(selected ? Ink.accent : .clear, in: RoundedRectangle(cornerRadius: 6))
+                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(cal.isDateInToday(day) && !selected ? Ink.accent : .clear))
+                    }
+                    .accessibilityLabel(day.formatted(date: .complete, time: .omitted))
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
+            Button("Back to today") { store.today() }.notchFont(size: 11).foregroundStyle(Ink.accent)
+        }.frame(width: 174)
+    }
+    @ViewBuilder private var events: some View {
+        Text("Events").notchFont(size: 12, weight: .semibold)
+        if store.hasAccess {
+            if otherEvents.isEmpty { Text("No other events for this day.").notchFont(size: 11).foregroundStyle(Ink.muted) }
+            ForEach(Array(otherEvents.enumerated()), id: \.offset) { _, event in
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(event.title ?? "Untitled event").notchFont(size: 12, weight: .medium)
+                    Text(event.isAllDay ? "All day" : event.startDate.formatted(date: .omitted, time: .shortened))
+                        .notchFont(size: 10).foregroundStyle(Ink.muted)
+                }
+            }
+        } else {
+            Text(store.message ?? "Allow Calendar access to show events and save spoken tasks.").notchFont(size: 11).foregroundStyle(Ink.muted)
+            Button(store.isDenied ? "Calendar Settings" : "Allow Calendar Access") {
+                if store.isDenied { openPrivacy("Calendars") } else { store.connect() }
+            }.notchFont(size: 11).foregroundStyle(Ink.accent).disabled(store.isRequestingAccess)
+        }
     }
 }
 
@@ -453,7 +490,7 @@ private struct MusicPane: View {
     }
 }
 
-private func openPrivacy(_ pane: String) {
+func openPrivacy(_ pane: String) {
     if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_\(pane)") {
         NSWorkspace.shared.open(url)
     }

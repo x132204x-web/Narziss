@@ -65,13 +65,13 @@ final class NotchState: ObservableObject {
     init(appearance: NotchAppearance? = nil) { self.appearance = appearance ?? NotchAppearance() }
     var contentScale: CGFloat { appearance.textScale }
     var width: CGFloat {
-        expanded ? max(appearance.width, 380 * contentScale, cameraWidth + 180 * contentScale) : cameraWidth
+        expanded ? max(appearance.width, (tab == .calendar ? 500 : 380) * contentScale, cameraWidth + 180 * contentScale) : cameraWidth
     }
     var height: CGFloat {
         guard expanded else { return topHeight }
         switch tab {
         case .clock: return topHeight + 200 * contentScale
-        case .calendar: return topHeight + 280 * contentScale
+        case .calendar: return topHeight + 380 * contentScale
         case .clipboard: return topHeight + 250 * contentScale
         case .music: return topHeight + 266 * contentScale
         case .ideas: return topHeight + 320 * contentScale
@@ -92,10 +92,10 @@ final class NotchState: ObservableObject {
         }
     }
     func showTimerFinished() {
+        guard !interacting else { return }
         collapseTask?.cancel()
         collapseTask = nil
         tab = .clock
-        pinned = true
         expanded = true
     }
     func close() { collapseTask?.cancel(); collapseTask = nil; pinned = false; expanded = false }
@@ -113,6 +113,7 @@ final class NotchDelegate: NSObject, NSApplicationDelegate {
     private lazy var state = NotchState(appearance: appearance)
     private let clipboard = ClipboardStore()
     private let calendar = CalendarStore()
+    private let dayTasks = DayTaskStore()
     private let music = MusicStore()
     private let ideas = IdeaStore()
     private let timer = CountdownStore()
@@ -136,10 +137,11 @@ final class NotchDelegate: NSObject, NSApplicationDelegate {
         timer.onDismissAlarm = { [weak self] in self?.alarm.stop() }
         timer.onFinished = { [weak self] in
             self?.state.showTimerFinished()
+            self?.mouseMoved()
             self?.alarm.start()
             if self?.alarm.showBanner == true { self?.timerNotifications.showFinished() }
         }
-        timerNotifications.onOpen = { [weak self] in self?.state.showTimerFinished() }
+        timerNotifications.onOpen = { [weak self] in self?.state.showTimerFinished(); self?.mouseMoved() }
         let preview = ProcessInfo.processInfo.arguments.contains("--preview")
         if preview {
             clipboard.loadPreview(); music.loadPreview(); ideas.loadPreview()
@@ -155,7 +157,7 @@ final class NotchDelegate: NSObject, NSApplicationDelegate {
         panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
         panel.isReleasedWhenClosed = false
-        panel.contentView = NSHostingView(rootView: NotchView(state: state, clipboard: clipboard, calendar: calendar, music: music, timer: timer, appearance: appearance, alarm: alarm, ideas: ideas, onSettings: { [weak self] in self?.showSettings() }))
+        panel.contentView = NSHostingView(rootView: NotchView(state: state, clipboard: clipboard, calendar: calendar, dayTasks: dayTasks, music: music, timer: timer, appearance: appearance, alarm: alarm, ideas: ideas, onSettings: { [weak self] in self?.showSettings() }))
         self.panel = panel
         state.resize = { [weak self] in self?.position(animated: true) }
         position(animated: false)

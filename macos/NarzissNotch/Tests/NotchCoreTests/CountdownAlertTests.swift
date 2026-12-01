@@ -19,10 +19,31 @@ final class CountdownAlertTests: XCTestCase {
             timer.tick(at: start.addingTimeInterval(3_600))
             XCTAssertEqual(alerts, 1)
             XCTAssertTrue(state.expanded)
-            XCTAssertTrue(state.pinned)
+            XCTAssertFalse(state.pinned)
             XCTAssertEqual(state.tab, .clock)
             timer.tick(at: start.addingTimeInterval(3_601))
             XCTAssertEqual(alerts, 1)
+        }
+    }
+    func testTimerCompletionPreservesOnlyAnExplicitUserPin() async {
+        await MainActor.run {
+            let state = NotchState()
+            state.pinned = true
+            state.showTimerFinished()
+            XCTAssertTrue(state.pinned)
+            state.close()
+            state.showTimerFinished()
+            XCTAssertFalse(state.pinned)
+        }
+    }
+    func testTimerAlertDoesNotDismissAnActivePlanningOrEditingSession() async {
+        await MainActor.run {
+            let state = NotchState()
+            state.tab = .calendar; state.expanded = true; state.interacting = true
+            state.showTimerFinished()
+            XCTAssertEqual(state.tab, .calendar)
+            XCTAssertTrue(state.expanded)
+            XCTAssertFalse(state.pinned)
         }
     }
     func testPausedAndResetTimersDoNotAlert() async {

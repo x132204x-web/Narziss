@@ -175,11 +175,50 @@ final class CalendarStore: ObservableObject {
     func connect() { Task { await activate() } }
     func refresh() {
         authorization = readAuthorization()
-        guard hasAccess else { events = []; return }
+        guard hasAccess, !isPreview else { events = []; return }
         let start = Calendar.current.startOfDay(for: selectedDate)
         guard let end = Calendar.current.date(byAdding: .day, value: 1, to: start) else { return }
         events = store.events(matching: store.predicateForEvents(withStart: start, end: end, calendars: nil))
             .sorted { $0.startDate < $1.startDate }
+    }
+    var writableCalendars: [EKCalendar] {
+        guard hasAccess, !isPreview else { return [] }
+        return store.calendars(for: .event).filter(\.allowsContentModifications)
+    }
+    var defaultTaskCalendarID: String? {
+        guard hasAccess, !isPreview else { return nil }
+        return store.defaultCalendarForNewEvents?.calendarIdentifier ?? writableCalendars.first?.calendarIdentifier
+    }
+    func syncTaskEvent(_ task: DayTask) throws -> String {
+        refresh()
+        guard hasAccess, !isPreview, let date = task.date(), let end = Calendar.current.date(byAdding: .day, value: 1, to: date) else {
+            throw NSError(domain: "NarzissCalendar", code: 1, userInfo: [NSLocalizedDescriptionKey: "Choose an editable calendar and allow Calendar access."])
+        }
+        var existing: EKEvent?
+        if let id = task.eventID, let event = store.calendarItem(withIdentifier: id) as? EKEvent, event.notes?.contains(task.eventMarker) == true { existing = event }
+        if existing == nil {
+            existing = store.events(matching: store.predicateForEvents(withStart: date, end: end, calendars: nil)).first { $0.notes?.contains(task.eventMarker) == true }
+        }
+        if task.eventID != nil && existing == nil {
+            throw NSError(domain: "NarzissCalendar", code: 2, userInfo: [NSLocalizedDescriptionKey: "The linked event was removed or moved. The task remains saved in Notch."])
+        }
+        let event = existing ?? EKEvent(eventStore: store)
+        if existing == nil {
+            guard let calendarID = task.calendarID, let target = store.calendar(withIdentifier: calendarID), target.allowsContentModifications else {
+                throw NSError(domain: "NarzissCalendar", code: 4, userInfo: [NSLocalizedDescriptionKey: "Choose an editable calendar for your tasks."])
+            }
+            event.calendar = target; event.startDate = date; event.endDate = end; event.isAllDay = true
+            event.title = task.title; event.notes = "Daily task added from Narziss Notch.\n" + task.eventMarker
+        }
+        guard event.calendar.allowsContentModifications else {
+            throw NSError(domain: "NarzissCalendar", code: 3, userInfo: [NSLocalizedDescriptionKey: "The linked calendar is read only."])
+        }
+        let title = event.title ?? task.title
+        let baseTitle = title.hasPrefix("✓ ") ? String(title.dropFirst(2)) : title
+        event.title = task.isDone ? "✓ " + baseTitle : baseTitle
+        try store.save(event, span: .thisEvent)
+        refresh()
+        return event.calendarItemIdentifier
     }
     func select(_ day: Date) { selectedDate = day; refresh() }
     func moveMonth(_ delta: Int) {
