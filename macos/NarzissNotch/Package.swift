@@ -8,7 +8,7 @@ let package = Package(
     targets: [
         .target(name: "NotchCore"),
         .executableTarget(name: "NarzissNotch", dependencies: ["NotchCore"],
-                          linkerSettings: [.linkedFramework("EventKit"), .linkedFramework("Speech"), .linkedFramework("AVFoundation")]),
+                          linkerSettings: [.linkedFramework("EventKit")]),
         .testTarget(name: "NotchCoreTests", dependencies: ["NotchCore", "NarzissNotch"])
     ],
     swiftLanguageModes: [.v5]

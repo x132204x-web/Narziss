@@ -200,13 +200,13 @@ private struct CalendarPane: View {
             VStack(alignment: .leading, spacing: 10) {
                 Text(store.selectedDate, format: .dateTime.month(.abbreviated).day())
                     .notchFont(size: 16, weight: .medium)
-                ActionButton(title: "Plan today", symbol: "mic.fill") { store.today(); planning = true }
-                    .help("Speak your tasks for today")
+                ActionButton(title: "Add tasks", symbol: "plus") { planning = true }
+                    .help("Add tasks for the selected day")
                 ScrollView {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("Tasks · \(daily.filter { !$0.isDone }.count) to do").notchFont(size: 12, weight: .semibold)
                         if daily.isEmpty {
-                            Text("Speak your plan or type it to make a checklist.").notchFont(size: 11).foregroundStyle(Ink.muted)
+                            Text("Add tasks for this day to make a checklist.").notchFont(size: 11).foregroundStyle(Ink.muted)
                         }
                         ForEach(daily) { item in
                             HStack(alignment: .top, spacing: 6) {
@@ -235,7 +235,7 @@ private struct CalendarPane: View {
             }.frame(maxWidth: .infinity, alignment: .leading)
         }
         .task { await store.activate() }
-        .sheet(isPresented: $planning) { VoicePlanSheet(calendar: store, tasks: tasks, isPreview: isPreview) { store.select($0) } }
+        .sheet(isPresented: $planning) { DayTaskSheet(calendar: store, tasks: tasks, isPreview: isPreview) { store.select($0) } }
         .onChange(of: planning) { _, active in onModal(active) }
         .onDisappear { onModal(false) }
     }
@@ -283,7 +283,7 @@ private struct CalendarPane: View {
                 }
             }
         } else {
-            Text(store.message ?? "Allow Calendar access to show events and save spoken tasks.").notchFont(size: 11).foregroundStyle(Ink.muted)
+            Text(store.message ?? "Allow Calendar access to show events and save tasks.").notchFont(size: 11).foregroundStyle(Ink.muted)
             Button(store.isDenied ? "Calendar Settings" : "Allow Calendar Access") {
                 if store.isDenied { openPrivacy("Calendars") } else { store.connect() }
             }.notchFont(size: 11).foregroundStyle(Ink.accent).disabled(store.isRequestingAccess)
