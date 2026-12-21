@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import EventKit
+import ImageIO
 import NotchCore
 
 @MainActor
@@ -10,8 +11,22 @@ final class ClipboardStore: ObservableObject {
         didSet {
             defaults.set(isEnabled, forKey: "clipboardEnabled")
             lastChange = pasteboard.changeCount
+            updateScreenshotMonitor()
         }
     }
+    @Published var copyScreenshots: Bool {
+        didSet {
+            defaults.set(copyScreenshots, forKey: "copyScreenshots")
+            updateScreenshotMonitor()
+        }
+    }
+    @Published private(set) var screenshotError: String?
+    private var monitor: ScreenshotMonitor?
+    private var monitorID = UUID()
+    private var lastCopy = Date.distantPast
+    private let images: ClipImages
+    private let screenshotDirectory: URL?
+    private var archivedImages = Set<UUID>()
     static let historyLimits = [100, 500, 1_000, 5_000]
     @Published var historyLimit: Int {
         didSet {
@@ -34,12 +49,15 @@ final class ClipboardStore: ObservableObject {
     private let pasteboard: NSPasteboard
     let isPreview: Bool
     init(directory: URL? = nil, defaults: UserDefaults? = nil, pasteboard: NSPasteboard = .general,
+         screenshotDirectory: URL? = nil,
          isPreview: Bool = ProcessInfo.processInfo.arguments.contains("--preview")) {
         self.isPreview = isPreview
+        self.screenshotDirectory = screenshotDirectory
         self.defaults = defaults ?? (isPreview ? UserDefaults(suiteName: "NarzissNotch.Preview.\(ProcessInfo.processInfo.processIdentifier)")! : .standard)
         self.pasteboard = pasteboard
         lastChange = pasteboard.changeCount
         isEnabled = self.defaults.object(forKey: "clipboardEnabled") as? Bool ?? true
+        copyScreenshots = self.defaults.object(forKey: "copyScreenshots") as? Bool ?? true
         let storedLimit = self.defaults.integer(forKey: "clipboardHistoryLimit")
         let limit = Self.historyLimits.contains(storedLimit) ? storedLimit : 500
         historyLimit = limit
@@ -47,9 +65,14 @@ final class ClipboardStore: ObservableObject {
         let root = directory ?? (isPreview
             ? FileManager.default.temporaryDirectory.appendingPathComponent("NarzissNotch-preview-\(ProcessInfo.processInfo.processIdentifier)")
             : FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Narziss Notch"))
+        images = ClipImages(root: root)
         libraryURL = root.appendingPathComponent("snippets.json")
         historyURL = root.appendingPathComponent("clipboard-history.json")
-        do { history = ClipboardHistory(limit: limit, items: try ClipboardArchive.load(from: historyURL)) }
+        do {
+            let clips = try ClipboardArchive.load(from: historyURL)
+            archivedImages = Set(clips.filter(\.isImage).map(\.id))
+            history = ClipboardHistory(limit: limit, items: clips)
+        }
         catch { historyReadable = false; storageError = "Could not read clipboard history. The file has been preserved: \(error.localizedDescription)" }
         do { saved = try SavedLibrary.load(from: libraryURL) }
         catch { libraryReadable = false; storageError = "Could not read starred clips. The file has been preserved: \(error.localizedDescription)" }
@@ -69,6 +92,7 @@ final class ClipboardStore: ObservableObject {
     }
     func isStarred(_ clip: Clip) -> Bool { saved.contains { $0.text == clip.text } }
     func toggleStar(_ clip: Clip) {
+        guard !clip.isImage else { return }
         if let existing = saved.first(where: { $0.text == clip.text }) { deleteSaved(existing) }
         else { _ = save(title: String(clip.text.prefix(45)), text: clip.text) }
     }
@@ -77,6 +101,7 @@ final class ClipboardStore: ObservableObject {
         pasteboard.clearContents()
         pasteboard.setString(snippet.text, forType: .string)
         lastChange = pasteboard.changeCount
+        lastCopy = Date()
         copiedID = snippet.id
     }
     private func persist(_ updated: [SavedSnippet]) -> Bool {
@@ -99,25 +124,108 @@ final class ClipboardStore: ObservableObject {
         timer = Timer.scheduledTimer(withTimeInterval: 0.75, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.capture() }
         }
+        updateScreenshotMonitor()
     }
-    func stop() { timer?.invalidate(); timer = nil; persistHistory() }
+    func stop() {
+        timer?.invalidate()
+        timer = nil
+        updateScreenshotMonitor()
+        persistHistory()
+    }
+    private func updateScreenshotMonitor() {
+        monitor = nil
+        monitorID = UUID()
+        screenshotError = nil
+        guard timer != nil, isEnabled, copyScreenshots, !isPreview else { return }
+        let directory = screenshotDirectory ?? ScreenshotMonitor.saveDirectory
+        let id = monitorID
+        monitor = ScreenshotMonitor(directory: directory) { [weak self] image, created in
+            DispatchQueue.main.async {
+                guard let self, self.monitorID == id else { return }
+                self.receiveScreenshot(image, created: created)
+            }
+        }
+        if monitor == nil {
+            screenshotError = "Cannot watch \(directory.lastPathComponent). Allow folder access, then turn screenshot copying off and on."
+        }
+    }
+
+    private func receiveScreenshot(_ image: Screenshot, created: Date) {
+        // Preserve newer copies made while the macOS floating thumbnail was visible.
+        capture()
+        if created >= lastCopy {
+            copiedID = nil
+            lastCopy = created
+            writeImage(image.png)
+        }
+        recordImage(image, title: "Screenshot")
+    }
+    private func writeImage(_ png: Data) {
+        pasteboard.clearContents()
+        if !pasteboard.setData(png, forType: .png) {
+            storageError = "Could not copy the image to the clipboard."
+        }
+        lastChange = pasteboard.changeCount
+    }
+    private func recordImage(_ image: Screenshot, title: String) {
+        guard historyReadable, image.png.count <= ClipboardHistory.imageBudget else { return }
+        let clip = Clip(text: "\(title) · \(image.width) × \(image.height)", imageBytes: image.png.count)
+        var updated = history
+        updated.recordImage(clip)
+        guard updated.items.first?.id == clip.id else { return }
+        do {
+            try images.write(image.png, for: clip)
+            history = updated
+            persistHistory()
+        } catch { storageError = "Could not save screenshot: \(error.localizedDescription)" }
+    }
+    func thumbnail(for clip: Clip) -> NSImage? {
+        guard clip.isImage, let source = CGImageSourceCreateWithURL(images.url(for: clip) as CFURL, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceThumbnailMaxPixelSize: 144
+              ] as CFDictionary) else { return nil }
+        return NSImage(cgImage: image, size: .zero)
+    }
     private func persistHistory() {
         guard historyReadable else { return }
-        do { try ClipboardArchive.write(history.items, to: historyURL) }
+        do {
+            try ClipboardArchive.write(history.items, to: historyURL)
+            let ids = Set(history.items.filter(\.isImage).map(\.id))
+            if !archivedImages.isSubset(of: ids) { try images.removeUnused(keeping: history.items) }
+            archivedImages = ids
+        }
         catch { storageError = "Could not save clipboard history: \(error.localizedDescription)" }
     }
     func capture() {
         guard isEnabled, pasteboard.changeCount != lastChange else { return }
         lastChange = pasteboard.changeCount
-        guard !excludedTypes.contains(where: { pasteboard.types?.contains(.init($0)) == true }),
-              let text = pasteboard.string(forType: .string) else { return }
-        history.record(text)
-        persistHistory()
+        lastCopy = Date()
+        copiedID = nil
+        guard !excludedTypes.contains(where: { pasteboard.types?.contains(.init($0)) == true }) else { return }
+        if let text = pasteboard.string(forType: .string) {
+            history.record(text)
+            persistHistory()
+        } else if copyScreenshots, pasteboard.types?.contains(.fileURL) != true,
+                  pasteboard.availableType(from: [.png, .tiff]) != nil,
+                  let data = pasteboard.data(forType: .png) ?? pasteboard.data(forType: .tiff),
+                  let image = Screenshot(data: data) {
+            recordImage(image, title: "Image")
+        }
     }
     func copy(_ clip: Clip) {
-        pasteboard.clearContents()
-        pasteboard.setString(clip.text, forType: .string)
-        lastChange = pasteboard.changeCount
+        if clip.isImage {
+            guard let data = try? Data(contentsOf: images.url(for: clip)), let image = Screenshot(data: data) else {
+                storageError = "This image is no longer available."
+                return
+            }
+            writeImage(image.png)
+        } else {
+            pasteboard.clearContents()
+            pasteboard.setString(clip.text, forType: .string)
+            lastChange = pasteboard.changeCount
+        }
+        lastCopy = Date()
         copiedID = clip.id
     }
     func pin(_ clip: Clip) { history.togglePin(clip.id); persistHistory() }

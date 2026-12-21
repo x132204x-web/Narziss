@@ -4,23 +4,33 @@ public struct Clip: Identifiable, Codable, Equatable {
     public let id: UUID
     public let text: String
     public var isPinned: Bool
-    public init(text: String, isPinned: Bool = false) {
+    public let imageBytes: Int?
+    public var isImage: Bool { imageBytes != nil }
+    public init(text: String, isPinned: Bool = false, imageBytes: Int? = nil) {
         id = UUID()
         self.text = text
         self.isPinned = isPinned
+        self.imageBytes = imageBytes
     }
 }
 
 /// Bounded clipboard history. Pinned items count toward the cap and survive clearing recents.
 public struct ClipboardHistory {
+    public static let imageBudget = 128 * 1024 * 1024
     public private(set) var items: [Clip] = []
     public private(set) var limit: Int
     public init(limit: Int = 500, items: [Clip] = []) {
         self.limit = max(1, limit)
         var seen = Set<String>()
+        var remaining = Self.imageBudget
         self.items = items.filter {
-            !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
-            $0.text.utf8.count <= 100_000 && seen.insert($0.text).inserted
+            if let bytes = $0.imageBytes {
+                guard bytes > 0, bytes <= remaining else { return false }
+                remaining -= bytes
+                return true
+            }
+            return !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+                $0.text.utf8.count <= 100_000 && seen.insert($0.text).inserted
         }
         setLimit(limit)
     }
@@ -35,16 +45,30 @@ public struct ClipboardHistory {
     public mutating func record(_ text: String) {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               text.utf8.count <= 100_000 else { return }
-        if let index = items.firstIndex(where: { $0.text == text }) {
+        if let index = items.firstIndex(where: { !$0.isImage && $0.text == text }) {
             let existing = items.remove(at: index)
             items.insert(existing, at: 0)
             return
         }
+        insert(Clip(text: text))
+    }
+
+    public mutating func recordImage(_ clip: Clip) {
+        guard let bytes = clip.imageBytes, bytes > 0, bytes <= Self.imageBudget else { return }
+        var total = items.compactMap(\.imageBytes).reduce(bytes, +)
+        while total > Self.imageBudget {
+            guard let index = items.lastIndex(where: { $0.isImage && !$0.isPinned }) else { return }
+            total -= items.remove(at: index).imageBytes ?? 0
+        }
+        insert(clip)
+    }
+
+    private mutating func insert(_ clip: Clip) {
         if items.count >= limit {
             guard let index = items.lastIndex(where: { !$0.isPinned }) else { return }
             items.remove(at: index)
         }
-        items.insert(Clip(text: text), at: 0)
+        items.insert(clip, at: 0)
     }
 
     public mutating func togglePin(_ id: UUID) {

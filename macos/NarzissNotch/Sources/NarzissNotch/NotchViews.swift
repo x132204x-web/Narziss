@@ -291,6 +291,26 @@ private struct CalendarPane: View {
     }
 }
 
+private struct ClipThumbnail: View {
+    let clip: Clip
+    let store: ClipboardStore
+    @State private var thumbnail: NSImage?
+
+    var body: some View {
+        Group {
+            if let thumbnail {
+                Image(nsImage: thumbnail).resizable().scaledToFit()
+            } else {
+                Image(systemName: "photo").foregroundStyle(Ink.muted)
+            }
+        }
+        .frame(width: 68, height: 42)
+        .clipShape(RoundedRectangle(cornerRadius: 5))
+        .accessibilityHidden(true)
+        .task(id: clip.id) { thumbnail = store.thumbnail(for: clip) }
+    }
+}
+
 private struct ClipboardPane: View {
     @ObservedObject var store: ClipboardStore
     var onModal: (Bool) -> Void
@@ -306,7 +326,7 @@ private struct ClipboardPane: View {
                 Text("Clipboard history").notchFont(size: 15, weight: .medium)
                 Spacer()
                 Toggle("Capture", isOn: $store.isEnabled).toggleStyle(.switch).controlSize(.mini)
-                    .notchFont(size: 11).help("Capture new text copies while enabled")
+                    .notchFont(size: 11).help("Pause or resume clipboard and screenshot capture")
                 Menu {
                     Button("Clear Recent History…", role: .destructive) { confirmClear = true }
                 } label: { Image(systemName: "ellipsis").frame(width: 26, height: 26) }
@@ -362,7 +382,7 @@ private struct ClipboardPane: View {
                     Image(systemName: "doc.on.clipboard").notchFont(size: 28).foregroundStyle(Ink.accent)
                     Text(store.query.isEmpty ? (store.isEnabled ? "Copy something. Find it here." : "Keep useful things close.") : "No matching clips.")
                         .notchFont(size: 14, weight: .medium)
-                    Text(store.query.isEmpty ? (store.isEnabled ? "New text copies appear here automatically." : "Turn on Capture to save new text copies.") : "Try a different search.")
+                    Text(store.query.isEmpty ? (store.isEnabled ? "New clips appear here automatically." : "Turn on Capture to save new clips.") : "Try a different search.")
                         .notchFont(size: 12).foregroundStyle(Ink.muted)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -371,15 +391,23 @@ private struct ClipboardPane: View {
                         ForEach(store.filtered) { clip in
                             HStack(spacing: 8) {
                                 Button { store.copy(clip) } label: {
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text(clip.text).notchFont(size: 12).lineLimit(2).multilineTextAlignment(.leading)
-                                        Text(store.copiedID == clip.id ? "Copied to clipboard" : "\(clip.text.count) characters · Click to copy")
-                                            .notchFont(size: 10).foregroundStyle(store.copiedID == clip.id ? Ink.accent : Ink.muted)
+                                    HStack(spacing: 10) {
+                                        if clip.isImage {
+                                            ClipThumbnail(clip: clip, store: store)
+                                        }
+                                        VStack(alignment: .leading, spacing: 4) {
+                                            Text(clip.text).notchFont(size: 12).lineLimit(2).multilineTextAlignment(.leading)
+                                            Text(store.copiedID == clip.id ? "Copied to clipboard" :
+                                                    (clip.isImage ? "Click to copy image" : "\(clip.text.count) characters · Click to copy"))
+                                                .notchFont(size: 10).foregroundStyle(store.copiedID == clip.id ? Ink.accent : Ink.muted)
+                                        }
                                     }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-                                }.help("Copy this item")
-                                iconButton(store.isStarred(clip) ? "star.fill" : "star", store.isStarred(clip) ? "Unstar clip" : "Star clip permanently") {
-                                    store.toggleStar(clip)
-                                }.foregroundStyle(store.isStarred(clip) ? Ink.accent : Ink.muted)
+                                }.help(clip.isImage ? "Copy image" : "Copy this item")
+                                if !clip.isImage {
+                                    iconButton(store.isStarred(clip) ? "star.fill" : "star", store.isStarred(clip) ? "Unstar clip" : "Star clip permanently") {
+                                        store.toggleStar(clip)
+                                    }.foregroundStyle(store.isStarred(clip) ? Ink.accent : Ink.muted)
+                                }
                                 iconButton("xmark", "Delete item") { store.remove(clip) }.foregroundStyle(Ink.muted)
                             }.padding(8).background(Ink.surface, in: RoundedRectangle(cornerRadius: 10))
                         }
@@ -389,7 +417,7 @@ private struct ClipboardPane: View {
             HStack {
                 Text(store.isPreview ? "Preview · Temporary clips" : (store.showingSaved ? "Starred clips stay after quitting" : "\(store.history.items.count)/\(store.history.limit) clips · Saved locally")).notchFont(size: 10)
                 Spacer()
-                Text(store.isEnabled ? "Capturing text" : "Capture paused").notchFont(size: 10)
+                Text(store.isEnabled ? "Capturing" : "Capture paused").notchFont(size: 10)
             }.foregroundStyle(Ink.muted)
         }
         .onChange(of: editing) { _, open in onModal(open) }

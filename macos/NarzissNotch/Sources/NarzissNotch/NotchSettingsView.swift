@@ -68,7 +68,16 @@ struct NotchSettingsView: View {
     private var clipboardPane: some View {
         VStack(alignment: .leading, spacing: 20) {
             Label("Clipboard history", systemImage: "doc.on.clipboard").font(.headline)
-            Toggle("Capture new text copies", isOn: $clipboard.isEnabled)
+            Toggle("Capture clipboard history", isOn: $clipboard.isEnabled)
+            VStack(alignment: .leading, spacing: 6) {
+                Toggle("Copy new screenshots to the clipboard", isOn: $clipboard.copyScreenshots)
+                    .disabled(!clipboard.isEnabled)
+                Text("When Capture is on, saved screenshots are ready to paste. Recent keeps screenshots and copied images locally, up to 128 MB.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                if let error = clipboard.screenshotError {
+                    Text(error).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                }
+            }
             Picker("Keep up to", selection: $clipboard.historyLimit) {
                 ForEach(ClipboardStore.historyLimits, id: \.self) { limit in
                     Text("\(limit) clips").tag(limit)
