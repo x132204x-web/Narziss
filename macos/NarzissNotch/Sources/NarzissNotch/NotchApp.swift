@@ -55,7 +55,18 @@ enum NotchTab: String, CaseIterable, Identifiable {
 final class NotchState: ObservableObject {
     @Published var expanded = false { didSet { if oldValue != expanded { resize?() } } }
     @Published var pinned = false
-    var interacting = false
+    private var pointerInside = false
+    private var waitingForIdeasHover = false
+    var interacting = false {
+        didSet {
+            guard interacting != oldValue else { return }
+            if interacting {
+                cancelCollapse()
+            } else if expanded && !pointerInside {
+                hover(false)
+            }
+        }
+    }
     @Published var tab: NotchTab = .clock { didSet { if oldValue != tab { resize?() } } }
     @Published var cameraWidth: CGFloat = 180
     @Published var topHeight: CGFloat = 38
@@ -78,11 +89,25 @@ final class NotchState: ObservableObject {
         }
     }
     private var collapseTask: Task<Void, Never>?
+    private func cancelCollapse() {
+        collapseTask?.cancel()
+        collapseTask = nil
+    }
+    func showIdeas() {
+        cancelCollapse()
+        tab = .ideas
+        expanded = true
+        // Give the pointer time to travel from the menu without setting Keep Open.
+        waitingForIdeasHover = !pointerInside
+    }
     func hover(_ inside: Bool) {
+        pointerInside = inside
+        if waitingForIdeasHover && tab == .ideas && !inside { return }
+        waitingForIdeasHover = false
         if inside {
-            collapseTask?.cancel(); collapseTask = nil
+            cancelCollapse()
             expanded = true
-        } else if !pinned && !interacting && collapseTask == nil {
+        } else if expanded && !pinned && !interacting && collapseTask == nil {
             collapseTask = Task { [weak self] in
                 try? await Task.sleep(for: .milliseconds(350))
                 guard !Task.isCancelled else { return }
@@ -93,12 +118,16 @@ final class NotchState: ObservableObject {
     }
     func showTimerFinished() {
         guard !interacting else { return }
-        collapseTask?.cancel()
-        collapseTask = nil
+        cancelCollapse()
         tab = .clock
         expanded = true
     }
-    func close() { collapseTask?.cancel(); collapseTask = nil; pinned = false; expanded = false }
+    func close() {
+        cancelCollapse()
+        waitingForIdeasHover = false
+        pinned = false
+        expanded = false
+    }
 
 }
 
@@ -223,7 +252,7 @@ final class NotchDelegate: NSObject, NSApplicationDelegate {
         item.menu = menu
         statusItem = item
     }
-    @objc func showIdeas() { state.tab = .ideas; state.expanded = true; state.pinned = true }
+    @objc func showIdeas() { state.showIdeas() }
     @objc func showSettings() {
         if settingsWindow == nil {
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 500),

@@ -4,7 +4,6 @@ import NotchCore
 struct IdeasPane: View {
     @ObservedObject var store: IdeaStore
     var onModal: (Bool) -> Void
-    @State private var draft = ""
     @State private var showDone = true
     @State private var editing: Idea?
     @State private var deleting: Idea?
@@ -19,14 +18,14 @@ struct IdeasPane: View {
                     .notchFont(size: 11).foregroundStyle(Ink.muted)
             }
             HStack(spacing: 8) {
-                TextField("Add an idea…", text: $draft)
+                TextField("Add an idea…", text: $store.draft)
                     .textFieldStyle(.plain).notchFont(size: 12)
                     .padding(.horizontal, 10).frame(height: 32)
                     .background(Ink.surface, in: RoundedRectangle(cornerRadius: 9))
                     .focused($composing).onSubmit(add)
                     .accessibilityLabel("New idea")
                 ActionButton(title: "Add", symbol: "plus", action: add)
-                    .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(store.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }.disabled(store.isReadOnly)
             if visibleItems.isEmpty {
                 VStack(spacing: 8) {
@@ -84,11 +83,11 @@ struct IdeasPane: View {
             Button("Cancel", role: .cancel) { deleting = nil }
             Button("Delete", role: .destructive) { if let idea = deleting { store.remove(idea.id) }; deleting = nil }
         } message: { Text("This removes the idea from your saved list.") }
-        .onChange(of: composing || editing != nil || deleting != nil) { _, active in onModal(active) }
+        .onChange(of: editing != nil || deleting != nil) { _, active in onModal(active) }
         .onDisappear { onModal(false) }
     }
     private func add() {
-        if store.add(draft) { draft = ""; composing = true }
+        if store.add(store.draft) { store.draft = ""; composing = true }
     }
 }
 
