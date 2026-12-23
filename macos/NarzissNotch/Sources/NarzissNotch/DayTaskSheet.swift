@@ -10,14 +10,11 @@ struct DayTaskSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var day: Date
     @State private var tasksText = ""
-    @State private var exportEvents: Bool
     @State private var calendarID = ""
-    @State private var optionsExpanded = false
 
     init(calendar: CalendarStore, tasks: DayTaskStore, isPreview: Bool, onSaved: @escaping (Date) -> Void) {
         self.calendar = calendar; self.tasks = tasks; self.isPreview = isPreview; self.onSaved = onSaved
         _day = State(initialValue: calendar.selectedDate)
-        _exportEvents = State(initialValue: !isPreview)
     }
     private var titles: [String] { TaskSuggestions.cleaned(tasksText.components(separatedBy: .newlines)) }
     var body: some View {
@@ -33,23 +30,25 @@ struct DayTaskSheet: View {
                     TextEditor(text: $tasksText).notchFont(size: 13).frame(height: 130)
                         .padding(8).background(Ink.surface, in: RoundedRectangle(cornerRadius: 10))
                         .accessibilityLabel("Tasks to save, one per line")
-                    DisclosureGroup("Calendar options", isExpanded: $optionsExpanded) {
-                        VStack(alignment: .leading, spacing: 12) {
-                            Toggle("Add to Apple Calendar", isOn: $exportEvents).disabled(isPreview)
-                            if exportEvents {
-                                if calendar.hasAccess, !calendar.writableCalendars.isEmpty {
-                                    Picker("Calendar", selection: $calendarID) {
-                                        ForEach(calendar.writableCalendars, id: \.calendarIdentifier) { Text($0.title).tag($0.calendarIdentifier) }
-                                    }
-                                } else {
-                                    Button(calendar.isDenied ? "Open Settings" : "Allow Calendar Access") {
-                                        if calendar.isDenied { openPrivacy("Calendars") }
-                                        else { Task { await calendar.activate(); chooseCalendar() } }
-                                    }
+                    if !isPreview {
+                        if !calendar.hasAccess {
+                            Button(calendar.isDenied ? "Open Calendar Settings" : "Allow Calendar Access") {
+                                if calendar.isDenied { openPrivacy("Calendars") }
+                                else { Task { await calendar.activate(); chooseCalendar() } }
+                            }.disabled(calendar.isRequestingAccess)
+                        } else if calendar.writableCalendars.isEmpty {
+                            Text("Add a writable calendar in Apple Calendar to save tasks.")
+                                .notchFont(size: 12).foregroundStyle(.orange)
+                        } else {
+                            Picker("Apple Calendar", selection: $calendarID) {
+                                ForEach(calendar.writableCalendars, id: \.calendarIdentifier) {
+                                    Text($0.title).tag($0.calendarIdentifier)
                                 }
                             }
-                        }.padding(.top, 10)
-                    }.notchFont(size: 11).foregroundStyle(.secondary)
+                            Text("Each task becomes an all-day event on the selected date.")
+                                .notchFont(size: 11).foregroundStyle(.secondary)
+                        }
+                    }
                     if let error = tasks.error { Text(error).notchFont(size: 11).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
                 }.padding(24)
             }
@@ -57,25 +56,30 @@ struct DayTaskSheet: View {
             HStack {
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Spacer()
-                Button("Save \(titles.count) Tasks") { save() }.buttonStyle(.borderedProminent)
-                    .disabled(titles.isEmpty || (exportEvents && (!calendar.hasAccess || calendarID.isEmpty)))
+                Button(isPreview ? "Save Tasks" : "Save to Apple Calendar") { save() }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(titles.isEmpty || (!isPreview && !hasDestination))
             }.padding(18)
         }
-        .frame(width: 480, height: 380).preferredColorScheme(.dark)
-        .task {
+        .frame(width: 480, height: 400).preferredColorScheme(.dark)
+        .onChange(of: calendar.writableCalendars.map(\.calendarIdentifier), initial: true) { _, _ in
             chooseCalendar()
-            if exportEvents && (!calendar.hasAccess || calendarID.isEmpty) { optionsExpanded = true }
         }
-        .onChange(of: calendar.authorization) { _, _ in chooseCalendar() }
+    }
+    private var hasDestination: Bool {
+        calendar.writableCalendars.contains { $0.calendarIdentifier == calendarID }
     }
     private func chooseCalendar() {
-        if !calendar.writableCalendars.contains(where: { $0.calendarIdentifier == calendarID }) {
-            calendarID = calendar.defaultTaskCalendarID ?? ""
-        }
+        if !hasDestination { calendarID = calendar.defaultTaskCalendarID ?? "" }
     }
     private func save() {
-        let sync: ((DayTask) throws -> String)?
-        if exportEvents { sync = { try calendar.syncTaskEvent($0) } } else { sync = nil }
-        if tasks.add(titles, on: day, calendarID: exportEvents ? calendarID : nil, sync: sync) { onSaved(day); dismiss() }
+        let saved: Bool
+        if isPreview {
+            saved = tasks.add(titles, on: day, calendarID: nil)
+        } else {
+            guard hasDestination else { return }
+            saved = tasks.add(titles, on: day, calendarID: calendarID, sync: calendar.syncTaskEvent)
+        }
+        if saved { onSaved(day); dismiss() }
     }
 }

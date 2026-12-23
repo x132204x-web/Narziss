@@ -189,10 +189,6 @@ private struct CalendarPane: View {
     @State private var planning = false
     private let cal = Calendar.current
     private var daily: [DayTask] { tasks.tasks(on: store.selectedDate) }
-    private var otherEvents: [EKEvent] {
-        let linked = Set(daily.compactMap(\.eventID))
-        return store.events.filter { event in !linked.contains(event.calendarItemIdentifier) && !daily.contains { task in event.notes?.contains(task.eventMarker) == true } }
-    }
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
             month
@@ -272,10 +268,10 @@ private struct CalendarPane: View {
         }.frame(width: 174)
     }
     @ViewBuilder private var events: some View {
-        Text("Events").notchFont(size: 12, weight: .semibold)
+        Text("Apple Calendar").notchFont(size: 12, weight: .semibold)
         if store.hasAccess {
-            if otherEvents.isEmpty { Text("No other events for this day.").notchFont(size: 11).foregroundStyle(Ink.muted) }
-            ForEach(Array(otherEvents.enumerated()), id: \.offset) { _, event in
+            if store.events.isEmpty { Text("No events for this day.").notchFont(size: 11).foregroundStyle(Ink.muted) }
+            ForEach(Array(store.events.enumerated()), id: \.offset) { _, event in
                 VStack(alignment: .leading, spacing: 3) {
                     Text(event.title ?? "Untitled event").notchFont(size: 12, weight: .medium)
                     Text(event.isAllDay ? "All day" : event.startDate.formatted(date: .omitted, time: .shortened))

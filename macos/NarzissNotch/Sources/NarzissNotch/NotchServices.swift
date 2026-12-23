@@ -295,7 +295,12 @@ final class CalendarStore: ObservableObject {
     }
     var defaultTaskCalendarID: String? {
         guard hasAccess, !isPreview else { return nil }
-        return store.defaultCalendarForNewEvents?.calendarIdentifier ?? writableCalendars.first?.calendarIdentifier
+        let calendars = writableCalendars
+        if let preferred = store.defaultCalendarForNewEvents,
+           calendars.contains(where: { $0.calendarIdentifier == preferred.calendarIdentifier }) {
+            return preferred.calendarIdentifier
+        }
+        return calendars.first?.calendarIdentifier
     }
     func syncTaskEvent(_ task: DayTask) throws -> String {
         refresh()
