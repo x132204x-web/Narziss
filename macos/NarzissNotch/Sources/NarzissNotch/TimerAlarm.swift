@@ -1,5 +1,5 @@
 import AppKit
-import Combine
+import SwiftUI
 
 enum AlarmTone: String, CaseIterable, Identifiable {
     case glass = "Glass", hero = "Hero", ping = "Ping", submarine = "Submarine", morse = "Morse"
@@ -43,7 +43,7 @@ final class TimerAlarm: ObservableObject {
     }
     @Published var showBanner: Bool { didSet { defaults.set(showBanner, forKey: "timer.showBanner") } }
     @Published private(set) var isRinging = false
-    @Published private(set) var error: String?
+    @Published private(set) var error: LocalizedStringKey?
 
     init(defaults: UserDefaults = .standard, player: AlarmSoundPlaying? = nil) {
         self.defaults = defaults

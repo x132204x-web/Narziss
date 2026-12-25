@@ -1,11 +1,11 @@
-import Combine
+import SwiftUI
 import Foundation
 import NotchCore
 
 @MainActor
 final class DayTaskStore: ObservableObject {
     @Published private(set) var items: [DayTask] = []
-    @Published var error: String?
+    @Published var error: LocalizedStringKey?
     private let url: URL
     private var readable = true
     init(url: URL? = nil, isPreview: Bool = ProcessInfo.processInfo.arguments.contains("--preview")) {

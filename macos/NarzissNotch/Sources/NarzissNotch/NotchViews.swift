@@ -29,13 +29,13 @@ struct NotchView: View {
                         HStack(spacing: 4) {
                             ForEach(NotchTab.allCases) { tab in
                                 Button { state.tab = tab } label: {
-                                    Text(tab.rawValue).lineLimit(1)
+                                    Text(LocalizedStringKey(tab.rawValue)).lineLimit(1)
                                         .notchFont(size: 12, weight: .semibold)
                                         .padding(.horizontal, 6).frame(height: 28)
                                         .background(state.tab == tab ? Color.white.opacity(0.12) : .clear, in: Capsule())
                                 }
                                 .foregroundStyle(state.tab == tab ? .white : Ink.muted)
-                                .help(tab.rawValue).accessibilityLabel(tab.rawValue)
+                                .help(LocalizedStringKey(tab.rawValue)).accessibilityLabel(LocalizedStringKey(tab.rawValue))
                                 .accessibilityAddTraits(state.tab == tab ? .isSelected : [])
                             }
                         }
@@ -67,6 +67,7 @@ struct NotchView: View {
         .buttonStyle(.plain).tint(Ink.accent)
         .contentShape(Rectangle())
         .environmentObject(appearance)
+        .environment(\.locale, appearance.language.locale)
         .onChange(of: appearance.textScale) { _, _ in state.resize?() }
         .onChange(of: appearance.width) { _, _ in state.resize?() }
         .onHover { state.hover($0) }
@@ -97,7 +98,7 @@ struct NotchView: View {
     }
 }
 
-func iconButton(_ symbol: String, _ title: String, action: @escaping () -> Void) -> some View {
+func iconButton(_ symbol: String, _ title: LocalizedStringKey, action: @escaping () -> Void) -> some View {
     Button(action: action) {
         Image(systemName: symbol).notchFont(size: 12, weight: .medium).frame(width: 24, height: 24)
             .contentShape(Rectangle())
@@ -105,7 +106,7 @@ func iconButton(_ symbol: String, _ title: String, action: @escaping () -> Void)
 }
 
 struct ActionButton: View {
-    let title: String
+    let title: LocalizedStringKey
     let symbol: String
     var action: () -> Void
     var body: some View {
@@ -175,7 +176,7 @@ private struct ClockPane: View {
             .frame(width: 28, height: 28)
             .background(Ink.surface, in: RoundedRectangle(cornerRadius: 7))
             .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(timer.duration == nil ? Color.orange : Color.white.opacity(0.12)))
-            .accessibilityLabel(title)
+            .accessibilityLabel(LocalizedStringKey(title))
             .help(title == "Hours" ? "Type hours (0–99)" : "Type minutes (0–59)")
     }
 
@@ -187,7 +188,12 @@ private struct CalendarPane: View {
     let isPreview: Bool
     var onModal: (Bool) -> Void
     @State private var planning = false
-    private let cal = Calendar.current
+    @Environment(\.locale) private var locale
+    private var cal: Calendar {
+        var calendar = Calendar.current
+        calendar.locale = locale
+        return calendar
+    }
     private var daily: [DayTask] { tasks.tasks(on: store.selectedDate) }
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -210,7 +216,7 @@ private struct CalendarPane: View {
                                     Image(systemName: item.isDone ? "checkmark.circle.fill" : "circle")
                                         .notchFont(size: 15).frame(width: 22, height: 24)
                                 }.foregroundStyle(item.isDone ? Ink.accent : Ink.muted)
-                                    .accessibilityLabel("\(item.isDone ? "Reopen" : "Complete") daily task: \(item.title)")
+                                    .accessibilityLabel(item.isDone ? "Reopen daily task: \(item.title)" : "Complete daily task: \(item.title)")
                                 Text(item.title).notchFont(size: 12).strikethrough(item.isDone)
                                     .foregroundStyle(item.isDone ? Ink.muted : .white)
                                     .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
@@ -260,7 +266,7 @@ private struct CalendarPane: View {
                         .background(selected ? Ink.accent : .clear, in: RoundedRectangle(cornerRadius: 6))
                         .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(cal.isDateInToday(day) && !selected ? Ink.accent : .clear))
                     }
-                    .accessibilityLabel(day.formatted(date: .complete, time: .omitted))
+                    .accessibilityLabel(day.formatted(.dateTime.weekday(.wide).month(.wide).day().year().locale(locale)))
                     .accessibilityAddTraits(selected ? .isSelected : [])
                 }
             }
@@ -273,13 +279,13 @@ private struct CalendarPane: View {
             if store.events.isEmpty { Text("No events for this day.").notchFont(size: 11).foregroundStyle(Ink.muted) }
             ForEach(Array(store.events.enumerated()), id: \.offset) { _, event in
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(event.title ?? "Untitled event").notchFont(size: 12, weight: .medium)
-                    Text(event.isAllDay ? "All day" : event.startDate.formatted(date: .omitted, time: .shortened))
+                    (event.title.map { Text(verbatim: $0) } ?? Text("Untitled event")).notchFont(size: 12, weight: .medium)
+                    (event.isAllDay ? Text("All day") : Text(event.startDate, format: .dateTime.hour().minute()))
                         .notchFont(size: 10).foregroundStyle(Ink.muted)
                 }
             }
         } else {
-            Text(store.message ?? "Allow Calendar access to show events and save tasks.").notchFont(size: 11).foregroundStyle(Ink.muted)
+            (store.message.map { Text(verbatim: $0) } ?? Text("Allow Calendar access to show events and save tasks.")).notchFont(size: 11).foregroundStyle(Ink.muted)
             Button(store.isDenied ? "Calendar Settings" : "Allow Calendar Access") {
                 if store.isDenied { openPrivacy("Calendars") } else { store.connect() }
             }.notchFont(size: 11).foregroundStyle(Ink.accent).disabled(store.isRequestingAccess)
@@ -309,6 +315,7 @@ private struct ClipThumbnail: View {
 
 private struct ClipboardPane: View {
     @ObservedObject var store: ClipboardStore
+    @EnvironmentObject private var appearance: NotchAppearance
     var onModal: (Bool) -> Void
     @State private var confirmClear = false
     @State private var editing = false
@@ -317,6 +324,7 @@ private struct ClipboardPane: View {
     @State private var draftText = ""
     @State private var deleting: SavedSnippet?
     var body: some View {
+        let clips = store.filtered(language: appearance.language)
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("Clipboard history").notchFont(size: 15, weight: .medium)
@@ -360,7 +368,7 @@ private struct ClipboardPane: View {
                                     Button { store.copySaved(snippet) } label: {
                                         VStack(alignment: .leading, spacing: 4) {
                                             Text(snippet.title).notchFont(size: 12, weight: .semibold).lineLimit(1)
-                                            Text(store.copiedID == snippet.id ? "Copied" : snippet.text).notchFont(size: 11)
+                                            (store.copiedID == snippet.id ? Text("Copied") : Text(verbatim: snippet.text)).notchFont(size: 11)
                                                 .foregroundStyle(Ink.muted).lineLimit(2)
                                         }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
                                     }.help("Copy starred clip")
@@ -373,7 +381,7 @@ private struct ClipboardPane: View {
                         }
                     }
                 }
-            } else if store.filtered.isEmpty {
+            } else if clips.isEmpty {
                 VStack(spacing: 10) {
                     Image(systemName: "doc.on.clipboard").notchFont(size: 28).foregroundStyle(Ink.accent)
                     Text(store.query.isEmpty ? (store.isEnabled ? "Copy something. Find it here." : "Keep useful things close.") : "No matching clips.")
@@ -384,7 +392,7 @@ private struct ClipboardPane: View {
             } else {
                 ScrollView {
                     LazyVStack(spacing: 6) {
-                        ForEach(store.filtered) { clip in
+                        ForEach(clips) { clip in
                             HStack(spacing: 8) {
                                 Button { store.copy(clip) } label: {
                                     HStack(spacing: 10) {
@@ -392,7 +400,7 @@ private struct ClipboardPane: View {
                                             ClipThumbnail(clip: clip, store: store)
                                         }
                                         VStack(alignment: .leading, spacing: 4) {
-                                            Text(clip.text).notchFont(size: 12).lineLimit(2).multilineTextAlignment(.leading)
+                                            Text(store.displayTitle(for: clip, language: appearance.language)).notchFont(size: 12).lineLimit(2).multilineTextAlignment(.leading)
                                             Text(store.copiedID == clip.id ? "Copied to clipboard" :
                                                     (clip.isImage ? "Click to copy image" : "\(clip.text.count) characters · Click to copy"))
                                                 .notchFont(size: 10).foregroundStyle(store.copiedID == clip.id ? Ink.accent : Ink.muted)
@@ -463,7 +471,7 @@ private struct MusicPane: View {
                         Image(systemName: "music.note").notchFont(size: 34, weight: .light).foregroundStyle(Ink.accent)
                     }.frame(width: 76, height: 76)
                     VStack(alignment: .leading, spacing: 8) {
-                        Text(track.title).notchFont(size: 18, weight: .medium).lineLimit(2)
+                        (track.title.isEmpty ? Text("Untitled media") : Text(verbatim: track.title)).notchFont(size: 18, weight: .medium).lineLimit(2)
                         Text(track.artist).notchFont(size: 13).foregroundStyle(Ink.muted).lineLimit(1)
                         Text(track.appName).notchFont(size: 10, weight: .medium).foregroundStyle(Ink.accent)
                     }
@@ -485,13 +493,13 @@ private struct MusicPane: View {
                     iconButton("forward.end.fill", "Next track") { store.send("next track") }
                     Spacer()
                 }
-                if let message = store.message { Text(message).notchFont(size: 11).foregroundStyle(Ink.muted).lineLimit(2) }
+                if let message = store.message { Text(LocalizedStringKey(message)).notchFont(size: 11).foregroundStyle(Ink.muted).lineLimit(2) }
             } else {
                 VStack(spacing: 14) {
                     Image(systemName: "hifispeaker.fill").notchFont(size: 42, weight: .light).foregroundStyle(Ink.accent)
                     Text("Give your day a soundtrack.")
                         .notchFont(size: 18, weight: .medium)
-                    Text(store.message ?? "Play a video, podcast, or track. Media connects automatically.")
+                    (store.message.map { Text(LocalizedStringKey($0)) } ?? Text("Play a video, podcast, or track. Media connects automatically."))
                         .notchFont(size: 12).foregroundStyle(Ink.muted).multilineTextAlignment(.center)
                     HStack(spacing: 14) {
                         Button("Open Music ↗") { openPlayer("com.apple.Music") }

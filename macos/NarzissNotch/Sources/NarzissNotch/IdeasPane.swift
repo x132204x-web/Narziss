@@ -48,7 +48,7 @@ struct IdeasPane: View {
                                 }
                                 .foregroundStyle(idea.isDone ? Ink.accent : Ink.muted)
                                 .help(idea.isDone ? "Mark as not done" : "Mark as done")
-                                .accessibilityLabel("\(idea.isDone ? "Reopen" : "Complete") idea: \(idea.text)")
+                                .accessibilityLabel(idea.isDone ? "Reopen idea: \(idea.text)" : "Complete idea: \(idea.text)")
                                 Text(idea.text).notchFont(size: 12)
                                     .strikethrough(idea.isDone).foregroundStyle(idea.isDone ? Ink.muted : .white)
                                     .lineLimit(2).multilineTextAlignment(.leading)

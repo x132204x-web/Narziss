@@ -1,0 +1,4 @@
+"NSDesktopFolderUsageDescription" = "Copy new screenshots saved on your Desktop to the clipboard and Recent history.";
+"NSDocumentsFolderUsageDescription" = "Copy new screenshots saved in Documents to the clipboard and Recent history.";
+"NSDownloadsFolderUsageDescription" = "Copy new screenshots saved in Downloads to the clipboard and Recent history.";
+"NSCalendarsFullAccessUsageDescription" = "Show your calendar events and save tasks to the calendar you choose.";

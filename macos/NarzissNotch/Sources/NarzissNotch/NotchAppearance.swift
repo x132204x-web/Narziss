@@ -18,6 +18,9 @@ enum NotchFont: String, CaseIterable, Identifiable {
 @MainActor
 final class NotchAppearance: ObservableObject {
     private let defaults: UserDefaults
+    @Published var language: NotchLanguage {
+        didSet { defaults.set(language.rawValue, forKey: NotchLanguage.defaultsKey) }
+    }
     @Published var font: NotchFont { didSet { defaults.set(font.rawValue, forKey: "notch.font") } }
     @Published var textScale: Double {
         didSet {
@@ -35,6 +38,7 @@ final class NotchAppearance: ObservableObject {
     }
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        language = NotchLanguage.stored(in: defaults)
         font = defaults.string(forKey: "notch.font").flatMap(NotchFont.init(rawValue:)) ?? .system
         textScale = Self.clamp(defaults.object(forKey: "notch.textScale") as? Double ?? 1, to: 0.8...1.4, fallback: 1)
         width = Self.clamp(defaults.object(forKey: "notch.width") as? Double ?? 380, to: 380...680, fallback: 380)

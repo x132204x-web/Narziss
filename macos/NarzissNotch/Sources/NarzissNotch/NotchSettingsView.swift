@@ -6,16 +6,28 @@ struct NotchSettingsView: View {
     @ObservedObject var appearance: NotchAppearance
     @ObservedObject var clipboard: ClipboardStore
     @ObservedObject var alarm: TimerAlarm
-    @State private var testResult: String?
+    @State private var testResult: LocalizedStringKey?
     @State private var testing = false
 
     var body: some View {
-        TabView {
-            appearancePane.tabItem { Label("Appearance", systemImage: "textformat.size") }
-            clipboardPane.tabItem { Label("Clipboard", systemImage: "doc.on.clipboard") }
-            timerPane.tabItem { Label("Timer", systemImage: "alarm") }
+        VStack(spacing: 14) {
+            HStack(spacing: 12) {
+                Label("Language", systemImage: "globe")
+                Picker("Language", selection: $appearance.language) {
+                    ForEach(NotchLanguage.allCases, id: \.self) { language in
+                        Text(verbatim: language.name).tag(language)
+                    }
+                }
+                .labelsHidden().pickerStyle(.segmented).frame(width: 210)
+            }
+            TabView {
+                appearancePane.tabItem { Label("Appearance", systemImage: "textformat.size") }
+                clipboardPane.tabItem { Label("Clipboard", systemImage: "doc.on.clipboard") }
+                timerPane.tabItem { Label("Timer", systemImage: "alarm") }
+            }
         }
-        .padding(16).frame(width: 520, height: 500)
+        .padding(16).frame(width: 520, height: 554)
+        .environment(\.locale, appearance.language.locale)
     }
 
     private var appearancePane: some View {
@@ -40,7 +52,7 @@ struct NotchSettingsView: View {
             .foregroundStyle(.white).background(.black, in: RoundedRectangle(cornerRadius: 18))
             Picker("Font", selection: $appearance.font) {
                 ForEach(NotchFont.allCases) { font in
-                    Text(font.rawValue).font(font.font(size: 13)).tag(font)
+                    Text(LocalizedStringKey(font.rawValue)).font(font.font(size: 13)).tag(font)
                 }
             }
             VStack(alignment: .leading, spacing: 8) {
@@ -101,7 +113,7 @@ struct NotchSettingsView: View {
                 Text("Choose the sound that plays when the countdown reaches zero.")
                     .font(.callout).foregroundStyle(.secondary)
                 Picker("Alarm sound", selection: $alarm.tone) {
-                    ForEach(AlarmTone.allCases) { tone in Text(tone.rawValue).tag(tone) }
+                    ForEach(AlarmTone.allCases) { tone in Text(LocalizedStringKey(tone.rawValue)).tag(tone) }
                 }
                 .pickerStyle(.radioGroup)
                 Toggle("Mute alarm", isOn: $alarm.isMuted)
@@ -128,7 +140,7 @@ struct NotchSettingsView: View {
                     }
                     Button("Send Test Notification") {
                         testing = true
-                        Task { testResult = await notifications.sendTest(); testing = false }
+                        Task { testResult = await notifications.sendTest(language: appearance.language); testing = false }
                     }.disabled(testing)
                     if let testResult { Text(testResult).font(.caption).foregroundStyle(.secondary) }
                 }

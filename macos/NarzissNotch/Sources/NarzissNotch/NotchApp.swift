@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 @main
@@ -12,26 +13,6 @@ struct NarzissNotchApp {
         }
         let delegate = NotchDelegate()
         app.delegate = delegate
-        let menu = NSMenu()
-        let appItem = NSMenuItem()
-        let appMenu = NSMenu()
-        let ideasItem = appMenu.addItem(withTitle: "Show Ideas", action: #selector(NotchDelegate.showIdeas), keyEquivalent: "i")
-        ideasItem.target = delegate
-        let settingsItem = appMenu.addItem(withTitle: "Settings…", action: #selector(NotchDelegate.showSettings), keyEquivalent: ",")
-        settingsItem.target = delegate
-        appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "Quit Narziss Notch", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        appItem.submenu = appMenu
-        menu.addItem(appItem)
-        let editItem = NSMenuItem()
-        let editMenu = NSMenu(title: "Edit")
-        editMenu.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-        editMenu.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-        editMenu.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-        editMenu.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
-        editItem.submenu = editMenu
-        menu.addItem(editItem)
-        app.mainMenu = menu
         app.run()
         withExtendedLifetime(delegate) {}
     }
@@ -150,6 +131,7 @@ final class NotchDelegate: NSObject, NSApplicationDelegate {
     private let alarm = TimerAlarm()
     private var panel: NotchPanel?
     private var statusItem: NSStatusItem?
+    private var languageObserver: AnyCancellable?
     private var settingsWindow: NSWindow?
     private var screenObserver: NSObjectProtocol?
     private var activeObserver: NSObjectProtocol?
@@ -168,7 +150,7 @@ final class NotchDelegate: NSObject, NSApplicationDelegate {
             self?.state.showTimerFinished()
             self?.mouseMoved()
             self?.alarm.start()
-            if self?.alarm.showBanner == true { self?.timerNotifications.showFinished() }
+            if let self, self.alarm.showBanner { self.timerNotifications.showFinished(language: self.appearance.language) }
         }
         timerNotifications.onOpen = { [weak self] in self?.state.showTimerFinished(); self?.mouseMoved() }
         let preview = ProcessInfo.processInfo.arguments.contains("--preview")
@@ -191,7 +173,14 @@ final class NotchDelegate: NSObject, NSApplicationDelegate {
         state.resize = { [weak self] in self?.position(animated: true) }
         position(animated: false)
         panel.orderFrontRegardless()
-        makeMenu()
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        item.button?.image = NSImage(systemSymbolName: "rectangle.topthird.inset.filled", accessibilityDescription: "Narziss Notch")
+        statusItem = item
+        languageObserver = appearance.$language.removeDuplicates().sink { [weak self] language in
+            guard let self else { return }
+            self.updateMenus(language)
+            self.settingsWindow?.title = self.settingsTitle(language)
+        }
         // A transparent folded window still needs an activation area. Mouse monitors
         // observe movement only; no Accessibility or Input Monitoring access is needed.
         globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { [weak self] _ in
@@ -237,27 +226,52 @@ final class NotchDelegate: NSObject, NSApplicationDelegate {
             }
         } else { panel.setFrame(frame, display: true) }
     }
-    private func makeMenu() {
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        item.button?.image = NSImage(systemSymbolName: "rectangle.topthird.inset.filled", accessibilityDescription: "Narziss Notch")
+    private func settingsTitle(_ language: NotchLanguage) -> String {
+        language.string(clipboard.isPreview ? "Narziss Notch Settings (Preview)" : "Narziss Notch Settings")
+    }
+
+    private func updateMenus(_ language: NotchLanguage) {
         let menu = NSMenu()
-        menu.addItem(withTitle: "Show / Hide Notch", action: #selector(toggle), keyEquivalent: "n")
-        menu.addItem(withTitle: "Keep Open", action: #selector(pin), keyEquivalent: "p")
-        menu.addItem(withTitle: "Show Ideas", action: #selector(showIdeas), keyEquivalent: "i")
+        let appItem = NSMenuItem()
+        let appMenu = NSMenu()
+        let ideasItem = appMenu.addItem(withTitle: language.string("Show Ideas"), action: #selector(NotchDelegate.showIdeas), keyEquivalent: "i")
+        ideasItem.target = self
+        let settingsItem = appMenu.addItem(withTitle: language.string("Settings…"), action: #selector(NotchDelegate.showSettings), keyEquivalent: ",")
+        settingsItem.target = self
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: language.string("Quit Narziss Notch"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appItem.submenu = appMenu
+        menu.addItem(appItem)
+        let editItem = NSMenuItem()
+        let editMenu = NSMenu(title: language.string("Edit"))
+        editMenu.addItem(withTitle: language.string("Cut"), action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: language.string("Copy"), action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: language.string("Paste"), action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: language.string("Select All"), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editItem.submenu = editMenu
+        menu.addItem(editItem)
+        NSApp.mainMenu = menu
+        statusItem?.menu = statusMenu(language)
+    }
+
+    private func statusMenu(_ language: NotchLanguage) -> NSMenu {
+        let menu = NSMenu()
+        menu.addItem(withTitle: language.string("Show / Hide Notch"), action: #selector(toggle), keyEquivalent: "n")
+        menu.addItem(withTitle: language.string("Keep Open"), action: #selector(pin), keyEquivalent: "p")
+        menu.addItem(withTitle: language.string("Show Ideas"), action: #selector(showIdeas), keyEquivalent: "i")
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Settings…", action: #selector(showSettings), keyEquivalent: ",")
+        menu.addItem(withTitle: language.string("Settings…"), action: #selector(showSettings), keyEquivalent: ",")
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Quit Narziss Notch", action: #selector(quit), keyEquivalent: "q")
+        menu.addItem(withTitle: language.string("Quit Narziss Notch"), action: #selector(quit), keyEquivalent: "q")
         menu.items.forEach { $0.target = self }
-        item.menu = menu
-        statusItem = item
+        return menu
     }
     @objc func showIdeas() { state.showIdeas() }
     @objc func showSettings() {
         if settingsWindow == nil {
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 500),
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 554),
                                   styleMask: [.titled, .closable], backing: .buffered, defer: false)
-            window.title = clipboard.isPreview ? "Narziss Notch Settings (Preview)" : "Narziss Notch Settings"
+            window.title = settingsTitle(appearance.language)
             window.isReleasedWhenClosed = false
             window.contentView = NSHostingView(rootView: NotchSettingsView(notifications: timerNotifications, appearance: appearance, clipboard: clipboard, alarm: alarm))
             window.center()

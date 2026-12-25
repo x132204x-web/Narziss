@@ -20,6 +20,10 @@ plutil -replace CFBundleShortVersionString -string "$VERSION" "$APP_DIR/Contents
 # Compile the source artwork into all native macOS icon representations.
 ICONSET_DIR="$DIST_DIR/NotchIcon.iconset"
 mkdir -p "$ICONSET_DIR" "$APP_DIR/Contents/Resources"
+for LANGUAGE in en zh-Hans; do
+  mkdir -p "$APP_DIR/Contents/Resources/$LANGUAGE.lproj"
+  cp "$PACKAGE_DIR/Resources/$LANGUAGE.lproj/"*.strings "$APP_DIR/Contents/Resources/$LANGUAGE.lproj/"
+done
 for ICON_SIZE in 16 32 128 256 512; do
   sips -z "$ICON_SIZE" "$ICON_SIZE" "$PACKAGE_DIR/Resources/AppIcon.png" \
     --out "$ICONSET_DIR/icon_$ICON_SIZE"x"$ICON_SIZE.png" >/dev/null

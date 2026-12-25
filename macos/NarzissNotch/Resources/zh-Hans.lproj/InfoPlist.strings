@@ -1,0 +1,4 @@
+"NSDesktopFolderUsageDescription" = "将保存在桌面上的新截图复制到剪贴板，并添加到最近记录。";
+"NSDocumentsFolderUsageDescription" = "将保存在“文稿”中的新截图复制到剪贴板，并添加到最近记录。";
+"NSDownloadsFolderUsageDescription" = "将保存在“下载”中的新截图复制到剪贴板，并添加到最近记录。";
+"NSCalendarsFullAccessUsageDescription" = "显示你的日程，并将任务保存到你选择的日历。";

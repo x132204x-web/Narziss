@@ -65,6 +65,8 @@ A separate, native macOS 14+ utility inspired by the notch interaction in [Atoll
 - **Ideas:** a saved checklist for quick ideas and reminders. Moving away folds the notch even while typing unless Keep Open is pinned. Unfinished text stays in memory across folds and tab changes until you submit it or quit. Press Return or click Add to save. Tick an idea off when done, reopen it, or flag it as important. Important open ideas appear first; completed ideas remain available with Show done. The row menu offers Edit and Delete. Changes save automatically in `~/Library/Application Support/Narziss Notch/ideas.json` and survive quitting or restarting. Choose **Show Ideas** from the menu bar to open the list directly.
 - **Media:** automatically connects on every launch to show the Mac’s active Now Playing session, including browser videos, podcasts, Music, and Spotify. Play/pause/previous/next act on the active system session; available commands depend on the source. Sites and apps that do not publish macOS Now Playing information cannot be detected. The bundled BSD-licensed [MediaRemote adapter](macos/NarzissNotch/Vendor/NOTICE.md) uses a private macOS framework; future OS changes may require updates.
 
+Choose **English** or **简体中文** in **Settings → Language**. Narziss Notch switches immediately and remembers your choice independently of the Mac’s system language.
+
 The app uses the built-in notched display when available and otherwise sits at the top center of the main display. Click the gear beside Narziss or choose **Settings…** from the menu bar to choose a font, adjust text size (80–140%) and notch width (380–680 pt), preview changes, or reset the appearance. Appearance choices are saved across relaunches. The Clipboard tab controls capture and history capacity. The Timer tab lets you choose and mute the alarm sound, preview it, and optionally check permission, enable notifications, open macOS notification settings, or send a test notification. The menu bar also offers Show / Hide, Keep Open, and Quit. No account, server, or API key is needed. The current build is ad-hoc signed rather than Developer ID signed/notarized, so macOS may require approval in Privacy & Security on first launch. macOS can also request Calendar permission again after installing a new ad-hoc signed build. Preserving app identity across releases requires a Developer ID certificate; none is configured in this repository’s release workflow.
 
 Build locally with `npm run package:notch`, then open `dist/Narziss Notch.app`. Run `npm run test:notch` for clipboard, countdown, saved-library, and calendar tests. For UI inspection with sample recent clips and media (clipboard data is temporary and the header is labeled Preview), launch with `open "dist/Narziss Notch.app" --args --preview --tab Clipboard` (also accepts Clock, Calendar, Media, or Ideas); quit the app before switching launch modes.
@@ -124,8 +126,8 @@ Load the `extension/` directory as an unpacked extension during development.
 Create and push a version tag (replace the example with the version in `package.json`):
 
 ```bash
-git tag v0.17.2
-git push origin v0.17.2
+git tag v0.18.0
+git push origin v0.18.0
 ```
 
 The GitHub Actions workflow validates and uploads the browser extension, macOS Companion, and macOS Notch release zips.

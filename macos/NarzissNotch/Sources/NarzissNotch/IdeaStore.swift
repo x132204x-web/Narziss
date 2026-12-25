@@ -1,4 +1,4 @@
-import Combine
+import SwiftUI
 import Foundation
 import NotchCore
 
@@ -7,7 +7,7 @@ final class IdeaStore: ObservableObject {
     @Published private(set) var items: [Idea] = []
     // The pane is recreated on each hover. Only submitted ideas belong in ideas.json.
     @Published var draft = ""
-    @Published var error: String?
+    @Published var error: LocalizedStringKey?
     private(set) var isReadOnly = false
     private let url: URL
     var remainingCount: Int { items.filter { !$0.isDone }.count }

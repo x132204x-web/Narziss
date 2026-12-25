@@ -1,5 +1,5 @@
 import AppKit
-import Combine
+import SwiftUI
 import UserNotifications
 
 @MainActor
@@ -7,7 +7,7 @@ final class TimerNotifications: NSObject, ObservableObject, UNUserNotificationCe
     private let center = UNUserNotificationCenter.current()
     private var authorization: Task<Bool, Never>?
     var onOpen: (() -> Void)?
-    @Published private(set) var permissionStatus = "Checking…"
+    @Published private(set) var permissionStatus: LocalizedStringKey = "Checking…"
     @Published private(set) var canRequestPermission = false
 
     override init() {
@@ -42,7 +42,7 @@ final class TimerNotifications: NSObject, ObservableObject, UNUserNotificationCe
         await refreshSettings()
     }
 
-    func sendTest() async -> String {
+    func sendTest(language: NotchLanguage) async -> LocalizedStringKey {
         prepare()
         guard await authorization?.value == true else {
             await refreshSettings()
@@ -50,7 +50,7 @@ final class TimerNotifications: NSObject, ObservableObject, UNUserNotificationCe
         }
         let content = UNMutableNotificationContent()
         content.title = "Narziss Notch"
-        content.body = "Notification banners are working. Your timer can show an alert here."
+        content.body = language.string("Notification banners are working. Your timer can show an alert here.")
         content.sound = nil
         do {
             try await center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
@@ -59,19 +59,19 @@ final class TimerNotifications: NSObject, ObservableObject, UNUserNotificationCe
         } catch { return "Couldn’t send the test: \(error.localizedDescription)" }
     }
 
-    static func finishedRequest() -> UNNotificationRequest {
+    static func finishedRequest(language: NotchLanguage = .english) -> UNNotificationRequest {
         let content = UNMutableNotificationContent()
         content.userInfo = ["timerFinished": true]
-        content.title = "Time’s up"
-        content.body = "Your Narziss Notch timer has finished."
+        content.title = language.string("Time’s up")
+        content.body = language.string("Your Narziss Notch timer has finished.")
         content.sound = nil
         return UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
     }
 
-    func showFinished() {
+    func showFinished(language: NotchLanguage) {
         Task {
             guard await authorization?.value == true else { return }
-            do { try await center.add(Self.finishedRequest()) }
+            do { try await center.add(Self.finishedRequest(language: language)) }
             catch { permissionStatus = "Couldn’t send the notification banner" }
         }
     }
